@@ -54,6 +54,8 @@ class GameAppState(private val context: Context) {
     // question runtime
     var questionTimeLeft by mutableIntStateOf(GameConfig.MCQ_SECONDS)
     var syntaxInput by mutableStateOf("")
+    var syntaxFieldFocused by mutableStateOf(false)
+    var preserveSyntaxInputOnNextPrepare by mutableStateOf(false)
     var answered by mutableStateOf(false)
     var awaitingAdvance by mutableStateOf(false)
     private var pendingAdvanceAction: Runnable? = null
@@ -494,7 +496,8 @@ class GameAppState(private val context: Context) {
         answered = false
         awaitingAdvance = false
         lastAnswerCorrect = null
-        syntaxInput = ""
+        if (!preserveSyntaxInputOnNextPrepare) syntaxInput = ""
+        preserveSyntaxInputOnNextPrepare = false
         val q = engine.currentQuestion()
         questionTimeLeft = questionTimeLimitSeconds(q)
     }
@@ -585,6 +588,7 @@ class GameAppState(private val context: Context) {
 
     fun timeoutQuestion() {
         if (answered || awaitingAdvance || screen != FlowState.QUESTION) return
+        preserveSyntaxInputOnNextPrepare = true
         answered = true
         awaitingAdvance = true
         lastAnswerCorrect = false
@@ -850,7 +854,9 @@ class GameAppState(private val context: Context) {
 
     fun speak(text: String) {
         storyHighlightRange = null
-        if (ttsEnabled && narration.isSupported) narration.speakStory(text)
+        // The adapter queues the request if the TTS engine is still initialising,
+        // so narration is not skipped on slow devices or cold starts.
+        if (ttsEnabled) narration.speakStory(text)
     }
     fun stopNarration() { storyHighlightRange = null; narration.stop() }
 

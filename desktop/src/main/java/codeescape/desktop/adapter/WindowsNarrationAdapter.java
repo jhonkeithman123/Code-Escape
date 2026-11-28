@@ -13,6 +13,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class WindowsNarrationAdapter implements NarrationPort {
+    private final Object speechLock = new Object();
     private Process storySpeechProcess;
     private Thread storySpeechThread;
     private volatile int storySpeechGeneration = 0;
@@ -47,7 +48,7 @@ public class WindowsNarrationAdapter implements NarrationPort {
         if (!isSupported()) { if (callback != null) callback.onComplete(); return; }
         final int generation = ++storySpeechGeneration;
         final List<int[]> ranges = buildStoryRanges(text);
-        storySpeechThread = new Thread(() -> {
+        Thread speechThread = new Thread(() -> {
             try {
                 StringBuilder speechText = new StringBuilder();
                 for (int i = 0; i < ranges.size(); i++) {
@@ -67,11 +68,19 @@ public class WindowsNarrationAdapter implements NarrationPort {
                         + "};$s.Dispose();";
                 Process process = new ProcessBuilder("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command)
                         .redirectErrorStream(true).start();
-                storySpeechProcess = process;
+                synchronized (speechLock) {
+                    // A stop() may have arrived while PowerShell was still starting up.
+                    // In that case kill the process before it ever speaks a word.
+                    if (generation != storySpeechGeneration || Thread.currentThread().isInterrupted()) {
+                        process.destroyForcibly();
+                        return;
+                    }
+                    storySpeechProcess = process;
+                }
                 BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8));
                 String outputLine;
                 while ((outputLine = reader.readLine()) != null) {
-                    if (generation != storySpeechGeneration || Thread.currentThread().isInterrupted()) { process.destroy(); break; }
+                    if (generation != storySpeechGeneration || Thread.currentThread().isInterrupted()) { process.destroyForcibly(); break; }
                     if (outputLine.startsWith("LINE:") && callback != null) {
                         try {
                             int idx = Integer.parseInt(outputLine.substring(5).trim());
@@ -86,26 +95,49 @@ public class WindowsNarrationAdapter implements NarrationPort {
                 process.waitFor();
             } catch (Exception ignored) {
             } finally {
-                if (generation == storySpeechGeneration) {
-                    storySpeechThread = null; storySpeechProcess = null;
-                    if (callback != null) {
-                        try { callback.onComplete(); } catch (Exception ignored2) {}
+                boolean current;
+                synchronized (speechLock) {
+                    current = generation == storySpeechGeneration;
+                    if (current) {
+                        storySpeechThread = null;
+                        storySpeechProcess = null;
                     }
+                }
+                if (current && callback != null) {
+                    try { callback.onComplete(); } catch (Exception ignored2) {}
                 }
             }
         }, "CodeEscape-Story-Karaoke");
-        storySpeechThread.setDaemon(true);
-        storySpeechThread.start();
+        speechThread.setDaemon(true);
+        synchronized (speechLock) {
+            storySpeechThread = speechThread;
+            speechThread.start();
+        }
     }
 
+    /**
+     * Stops narration immediately. The speech process is force-terminated and the
+     * potentially slow process reaping happens off the caller's thread so a SKIP
+     * click never waits for PowerShell to exit.
+     */
     public void stop(Runnable onStopped, Runnable resumeMusic) {
         storySpeechGeneration++;
-        Process p = storySpeechProcess; storySpeechProcess = null;
-        if (p != null && p.isAlive()) {
-            p.destroy();
-            try { p.waitFor(250, TimeUnit.MILLISECONDS); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+        Process p;
+        Thread t;
+        synchronized (speechLock) {
+            p = storySpeechProcess;
+            storySpeechProcess = null;
+            t = storySpeechThread;
+            storySpeechThread = null;
         }
-        Thread t = storySpeechThread; storySpeechThread = null;
+        if (p != null && p.isAlive()) {
+            p.destroyForcibly();
+            Thread reaper = new Thread(() -> {
+                try { p.waitFor(1, TimeUnit.SECONDS); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+            }, "CodeEscape-TTS-Reaper");
+            reaper.setDaemon(true);
+            reaper.start();
+        }
         if (t != null && t != Thread.currentThread()) t.interrupt();
         if (onStopped != null) onStopped.run();
     }

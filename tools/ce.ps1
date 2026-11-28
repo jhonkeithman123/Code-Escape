@@ -24,7 +24,7 @@ Commands:
   build [target]       Build targets: core, desktop, android, all (default: all)
   run [target]         Run app: desktop (default), android
   test [target]        Run tests: core, desktop, all (default: all)
-  clean                Clean Gradle build outputs
+  clean [--all]        Clean Gradle build outputs and stale artifacts (build/dist/out/.tmp); --all also wipes output/ and .tmp/
   release [target]     Package versioned artifacts into output/v$Version/ (core|desktop|android|all|-all)
   android [action]     Android helpers: devices, install, launch, run, release (default: devices)
   doctor               Check common prerequisites
@@ -199,7 +199,37 @@ switch -Regex ($Command) {
     if ($sel) { Write-Output "active adb device: $($sel.serial) ($(if($sel.isEmulator){'emulator'}else{'physical'}))" } else { Write-Output "active adb device: (none)" }
     break
   }
-  '^(?i)clean$' { Invoke-Gradle @('clean'); break }
+  '^(?i)clean$' {
+    $cleanAll = $false
+    if ($ArgsRest -contains '--all' -or $ArgsRest -contains 'all') { $cleanAll = $true }
+    Invoke-Gradle @('clean')
+    # `gradle clean` only covers the Gradle build dirs; also drop stale outputs
+    # from other toolchains (NetBeans dist/out, root build, scratch under .tmp).
+    # Keeps release artifacts in output/ and the icon generator sources in .tmp/icons
+    # unless --all is passed.
+    foreach ($d in @('build', 'dist', 'out')) {
+      $p = Join-Path $Root $d
+      if (Test-Path $p) { Remove-Item -Recurse -Force $p -ErrorAction SilentlyContinue }
+    }
+    $tmp = Join-Path $Root '.tmp'
+    if (Test-Path $tmp) {
+      if ($cleanAll) {
+        Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+      } else {
+        Get-ChildItem -Path $tmp -Force -ErrorAction SilentlyContinue |
+          Where-Object { $_.Name -ne 'icons' } |
+          ForEach-Object { Remove-Item -Recurse -Force $_.FullName -ErrorAction SilentlyContinue }
+      }
+    }
+    if ($cleanAll) {
+      $outDir = Join-Path $Root 'output'
+      if (Test-Path $outDir) { Remove-Item -Recurse -Force $outDir -ErrorAction SilentlyContinue }
+      Write-Output "Removed ALL outputs: build/ dist/ out/ .tmp/ output/"
+    } else {
+      Write-Output "Removed stale outputs: build/ dist/ out/ .tmp (kept output/ and .tmp/icons)"
+    }
+    break
+  }
   '^(?i)build$' {
     $target = if ($ArgsRest.Count -gt 0) { $ArgsRest[0] } else { 'all' }
     switch ($target) {

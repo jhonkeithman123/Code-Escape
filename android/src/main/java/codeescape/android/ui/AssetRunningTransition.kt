@@ -28,16 +28,34 @@ import kotlin.math.min
 fun AssetRunningTransition(
     isGirl: Boolean,
     variantIndex: Int,
+    backgroundName: String? = null,
     onFinished: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    var frames by remember(isGirl, variantIndex) { mutableStateOf<List<Bitmap>?>(null) }
+    val runFile = SpriteAssets.runnerOutfitFile(isGirl, variantIndex)
+    val fallbackRunFile = if (isGirl) "modern_girl_walk.png" else "modern_boy_walk.png"
+    var frames by remember(isGirl, variantIndex) {
+        mutableStateOf(SpriteAssets.cachedWalkFrames(runFile) ?: SpriteAssets.cachedWalkFrames(fallbackRunFile))
+    }
+    var background by remember(backgroundName) {
+        val metrics = context.resources.displayMetrics
+        mutableStateOf(
+            backgroundName?.let {
+                SpriteAssets.cachedSampledBitmap(it, metrics.widthPixels, metrics.heightPixels)
+            }
+        )
+    }
 
-    LaunchedEffect(isGirl, variantIndex) {
+    LaunchedEffect(isGirl, variantIndex, backgroundName) {
         frames = withContext(Dispatchers.IO) {
-            val runFile = SpriteAssets.runnerOutfitFile(isGirl, variantIndex)
             SpriteAssets.loadIsolatedWalkFrames(context, runFile)
-                ?: SpriteAssets.loadIsolatedWalkFrames(context, if (isGirl) "modern_girl_walk.png" else "modern_boy_walk.png")
+                ?: SpriteAssets.loadIsolatedWalkFrames(context, fallbackRunFile)
+        }
+        background = backgroundName?.let { name ->
+            withContext(Dispatchers.IO) {
+                val metrics = context.resources.displayMetrics
+                SpriteAssets.loadSampledBitmap(context, name, metrics.widthPixels, metrics.heightPixels, opaque = true)
+            }
         }
     }
 
@@ -64,7 +82,22 @@ fun AssetRunningTransition(
     Canvas(modifier = Modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
-        drawRect(color = Color(0xFF132B48), size = size)
+        // Desktop parity: RunningTransitionScreen paints the current level's background
+        // image behind the moving runner.
+        val bg = background
+        if (bg != null) {
+            val bgScale = max(w / bg.width, h / bg.height)
+            val bgW = max(1f, bg.width * bgScale)
+            val bgH = max(1f, bg.height * bgScale)
+            drawImage(
+                image = bg.asImageBitmap(),
+                dstOffset = IntOffset(((w - bgW) / 2f).toInt(), ((h - bgH) / 2f).toInt()),
+                dstSize = IntSize(bgW.toInt().coerceAtLeast(1), bgH.toInt().coerceAtLeast(1))
+            )
+            drawRect(color = Color(0x4D08121E), size = size)
+        } else {
+            drawRect(color = Color(0xFF132B48), size = size)
+        }
 
         val pose = frameList?.getOrNull(state.frame(now) % frameCount)
         val srcW = (pose?.width ?: 100).toFloat()

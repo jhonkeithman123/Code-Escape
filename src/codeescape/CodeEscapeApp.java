@@ -6,8 +6,10 @@ import java.awt.*;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import javax.imageio.ImageIO;
 import javax.sound.sampled.*;
+import codeescape.core.content.CharacterNames;
 import codeescape.core.content.GameConfig;
 import codeescape.core.content.LevelMetadata;
 import codeescape.core.content.QuestionBank;
@@ -37,7 +39,7 @@ public class CodeEscapeApp extends JFrame {
 
     private String username = "";
     private String email = "";
-    private String selectedCharacter = "Boy";
+    private String selectedCharacter = "Male";
     private int selectedOutfit = 0;
     // Individual clothing slots: 1 = Set 1, 2 = Set 2, 3 = Set 3.
     private int selectedTop = 1;
@@ -61,6 +63,10 @@ public class CodeEscapeApp extends JFrame {
     // Shared audio/narration settings, persisted per-machine in settings.properties.
     private final FileSettingsStore settingsStore = new FileSettingsStore(new File("settings.properties"));
     private final GameSettings settings = settingsStore.load();
+    // Decoded artwork cache: EndingScene repaints every ~30ms and used to re-read the chest
+    // PNGs from disk on every frame. Caching removes that I/O/decoding cost entirely.
+    private final ConcurrentHashMap<String, BufferedImage> imageCache = new ConcurrentHashMap<>();
+    private final Set<String> missingImages = ConcurrentHashMap.newKeySet();
     private JLabel timerLabel;
     private JLabel xpLabel;
     private JLabel heartsLabel;
@@ -197,6 +203,7 @@ public class CodeEscapeApp extends JFrame {
         applySettings();
 
         buildScreens();
+        preloadAssets();
         showScreen("LOADING");
         startInitialLoading();
         startBackgroundMusic();
@@ -338,7 +345,9 @@ public class CodeEscapeApp extends JFrame {
                     email = p.email == null ? emails.getOrDefault(u, "") : p.email;
                     session().username = u;
                     lessonEngine.cancelRun(savedXp); // fresh run state, display 0 until committed/new lesson context
-                    selectedCharacter = p.character == null ? savedCharacters.getOrDefault(u, "Boy") : p.character;
+                    selectedCharacter = p.character == null ? savedCharacters.getOrDefault(u, "Male") : p.character;
+                    if ("Boy".equalsIgnoreCase(selectedCharacter)) selectedCharacter = "Male";
+                    if ("Girl".equalsIgnoreCase(selectedCharacter)) selectedCharacter = "Female";
                     selectedOutfit = Math.max(0, Math.min(3, p.outfitVariant));
                     selectedTop = p.selectedTop; selectedBottom = p.selectedBottom; selectedShoes = p.selectedShoes; selectedAccessory = p.selectedAccessory;
                     scores.put(u, savedXp);
@@ -368,7 +377,7 @@ public class CodeEscapeApp extends JFrame {
                 if (!pw.equals(cpw)) { onError.accept("Passwords do not match."); return; }
                 if (accounts.containsKey(u) || profileRepository.findByUsername(u).isPresent()) { onError.accept("Username already exists."); return; }
                 PlayerProfile p = new PlayerProfile(u, em);
-                p.character = "Boy"; p.outfitVariant = 0; p.selectedTop = 1; p.selectedBottom = 1; p.selectedShoes = 1; p.selectedAccessory = 1;
+                p.character = "Male"; p.outfitVariant = 0; p.selectedTop = 1; p.selectedBottom = 1; p.selectedShoes = 1; p.selectedAccessory = 1;
                 p.lifetimeXp = 0; p.savedXp = 0;
                 profileRepository.saveAccount(u, em, pw, p);
                 loadPersistenceIntoCache();
@@ -376,7 +385,7 @@ public class CodeEscapeApp extends JFrame {
                 session().username = u;
                 lessonEngine.startNewLesson(savedXp);
                 session().showZeroXpAfterCancelledRun = false; // new account/session baseline
-                selectedCharacter = "Boy"; selectedOutfit = 0; selectedTop = 1; selectedBottom = 1; selectedShoes = 1; selectedAccessory = 1;
+                selectedCharacter = "Male"; selectedOutfit = 0; selectedTop = 1; selectedBottom = 1; selectedShoes = 1; selectedAccessory = 1;
                 showLoadingThenCharacter();
                 onSuccess.run();
             }
@@ -438,7 +447,7 @@ public class CodeEscapeApp extends JFrame {
         // Selection cards must show the character facing the player, not a
         // side-facing running frame. The matching walk sheet uses the same
         // gender and variant, so the chosen look is preserved in the ending.
-        String g = "Girl".equalsIgnoreCase(character) ? "girl" : "boy";
+        String g = "Female".equalsIgnoreCase(character) ? "girl" : "boy";
         int v = Math.max(1, Math.min(4, variant + 1));
         
         // Use the transparent variant artwork for selection cards. The old
@@ -452,7 +461,7 @@ public class CodeEscapeApp extends JFrame {
     private String frontFacingFile(String character) {
         // Prefer the front-facing pose for selection, menus and the final pause.
         // The running sheet remains tied to this exact selected variant.
-        String gender = "Girl".equalsIgnoreCase(character) ? "girl" : "boy";
+        String gender = "Female".equalsIgnoreCase(character) ? "girl" : "boy";
         int variant = Math.max(1, Math.min(4, selectedOutfit + 1));
         
         // The variant PNGs have transparent backgrounds. Do not prioritize the
@@ -464,7 +473,7 @@ public class CodeEscapeApp extends JFrame {
     }
 
     private void refreshCharacterPreview(JLabel preview,JLabel topTitle){
-        topTitle.setForeground(selectedCharacter.equals("Girl")?PINK:BLUE);
+        topTitle.setForeground(selectedCharacter.equals("Female")?PINK:BLUE);
         BufferedImage img=load(frontFacingFile(selectedCharacter));
         if(img!=null){
             Container parent = preview.getParent();
@@ -493,7 +502,7 @@ public class CodeEscapeApp extends JFrame {
         // Select the matching color variant's own running sheet. Each sheet has
         // four authored poses for exactly one character; frames are isolated
         // before drawing so neighboring poses can never leak into the runner.
-        String gender = "Girl".equalsIgnoreCase(character) ? "girl" : "boy";
+        String gender = "Female".equalsIgnoreCase(character) ? "girl" : "boy";
         int variant = Math.max(1, Math.min(4, variantIndex + 1));
         String runningSheet = "modern_" + gender + "_run_v" + variant + ".png";
         if (load(runningSheet) != null) return runningSheet;
@@ -863,9 +872,9 @@ public class CodeEscapeApp extends JFrame {
     }
 
     if (dashboardCharacterLabel != null) {
-        dashboardCharacterLabel.setText(selectedCharacter.toUpperCase());
+        dashboardCharacterLabel.setText(CharacterNames.nameFor(selectedCharacter == null ? "Male" : selectedCharacter, selectedOutfit).toUpperCase());
         dashboardCharacterLabel.setForeground(
-            selectedCharacter.equals("Girl") ? PINK : CYAN
+            selectedCharacter.equals("Female") ? PINK : CYAN
         );
     }
 
@@ -1018,7 +1027,7 @@ private JPanel endingScreen() {
 
 /** Maps the eight authored victory poses to the exact gender and color selected by the player. */
 private String victoryPoseFile(String character, int variantIndex) {
-    String gender = "Girl".equalsIgnoreCase(character) ? "girl" : "boy";
+    String gender = "Female".equalsIgnoreCase(character) ? "girl" : "boy";
     String[] colors = {"green", "blue", "purple", "orange"};
     int index = Math.max(0, Math.min(3, variantIndex));
     return "victory_" + gender + "_" + colors[index] + ".png";
@@ -1178,7 +1187,7 @@ private void openTreasureChest() {
             refs.syntaxSubmitButton = syntaxSubmitButton;
             refs.hud = questionHudRefs;
         }
-        codeescape.desktop.ui.screens.QuestionScreen.renderQuestion(refs, counter, questionHtml, syntax, q.answers, null);
+        codeescape.desktop.ui.screens.QuestionScreen.renderQuestion(refs, counter, questionHtml, syntax, q.answers, null, q.syntaxPrefix, q.syntaxSuffix);
 
         updateHud();
         restartTimer();
@@ -1409,11 +1418,11 @@ private void openTreasureChest() {
 
     if (profileCharacterLabel != null) {
         profileCharacterLabel.setText(
-            "Character: " + selectedCharacter
+            "Character: " + CharacterNames.nameFor(selectedCharacter == null ? "Male" : selectedCharacter, selectedOutfit)
         );
 
         profileCharacterLabel.setForeground(
-            selectedCharacter.equalsIgnoreCase("Girl") ? PINK : CYAN
+            selectedCharacter.equalsIgnoreCase("Female") ? PINK : CYAN
         );
     }
 
@@ -1474,7 +1483,7 @@ private void openTreasureChest() {
             "YES", e -> {
                 saveScore();
                 username = ""; email = "";
-                selectedCharacter = "Boy"; selectedOutfit = 0;
+                selectedCharacter = "Male"; selectedOutfit = 0;
                 lessonEngine.cancelRun(0); session().username = "";
                 // Logout confirmation routed through the core flow contract.
                 dispatch(codeescape.core.flow.FlowEvent.of(codeescape.core.flow.FlowEvent.Type.LOGOUT_CONFIRMED));
@@ -1683,7 +1692,35 @@ private void openTreasureChest() {
         return l;
     }
 
+    /** Warms the decoded-artwork cache in the background so screen changes do not stall. */
+    private void preloadAssets() {
+        Thread t = new Thread(() -> {
+            String[] names = {
+                    "castle.png", "loading.png", "logo.png",
+                    "level1.png", "level2.png", "level3.png", "level4.png", "level5.png",
+                    "golden_key.png", "treasure_chest_real.png", "treasure_chest_body.png",
+                    "treasure_chest_lid.png", "treasure_note.png"
+            };
+            for (String n : names) load(n);
+        }, "CodeEscape-Asset-Preload");
+        t.setDaemon(true);
+        t.start();
+    }
+
     private BufferedImage load(String n) {
+        BufferedImage cached = imageCache.get(n);
+        if (cached != null) return cached;
+        if (missingImages.contains(n)) return null;
+        BufferedImage loaded = loadUncached(n);
+        if (loaded == null) {
+            missingImages.add(n);
+            return null;
+        }
+        BufferedImage previous = imageCache.putIfAbsent(n, loaded);
+        return previous != null ? previous : loaded;
+    }
+
+    private BufferedImage loadUncached(String n) {
     try {
         // Try project images folder
         File f = new File("images", n);
@@ -1835,7 +1872,7 @@ private void openTreasureChest() {
         // Called from constructor path; also keep a safe local fallback in cache.
         if (!accounts.containsKey("demo")) {
             PlayerProfile demo = new PlayerProfile("demo", "demo@codeescape.local");
-            demo.character = "Boy";
+            demo.character = "Male";
             demo.outfitVariant = 0;
             demo.selectedTop = 1; demo.selectedBottom = 1; demo.selectedShoes = 1; demo.selectedAccessory = 1;
             demo.lifetimeXp = 0; demo.savedXp = 0;
@@ -1845,7 +1882,7 @@ private void openTreasureChest() {
         accounts.putIfAbsent("demo", "demo");
         emails.putIfAbsent("demo", "demo@codeescape.local");
         scores.putIfAbsent("demo", 0);
-        savedCharacters.putIfAbsent("demo", "Boy");
+        savedCharacters.putIfAbsent("demo", "Male");
         savedOutfits.putIfAbsent("demo", 0);
         savedStyles.putIfAbsent("demo", new int[]{1, 1, 1, 1});
     }
@@ -1856,7 +1893,7 @@ private void openTreasureChest() {
                 : profileRepository.findByUsername(username).orElse(new PlayerProfile(username, email));
         p.username = username == null ? "" : username;
         p.email = email == null ? emails.getOrDefault(p.username, "") : email;
-        p.character = selectedCharacter == null ? "Boy" : selectedCharacter;
+        p.character = selectedCharacter == null ? "Male" : selectedCharacter;
         p.outfitVariant = Math.max(0, Math.min(3, selectedOutfit));
         p.selectedTop = selectedTop;
         p.selectedBottom = selectedBottom;
@@ -1964,6 +2001,8 @@ private void openTreasureChest() {
     // Question model moved to core (codeescape.core.model.Question) for reuse across frontends.
 
     public static void main(String[] args) {
+        // Avoid ImageIO's disk-backed stream cache: artwork is read once and cached in memory.
+        ImageIO.setUseCache(false);
         SwingUtilities.invokeLater(() -> {
             try {
                 UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());

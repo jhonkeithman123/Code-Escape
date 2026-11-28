@@ -37,7 +37,7 @@ public final class QuestionBank {
                 q("Which tag creates an ordered list?", "<ul>", "<ol>", "<li>", "<dl>", 1),
                 q("Which HTML attribute links a label to an input id?", "for", "name", "target", "rel", 0),
                 qs("Complete the HTML syntax for a line break:", "<br>"),
-                qs("Complete the HTML syntax for a link to index.html: <a ______>Home</a>", "href=\"index.html\""),
+                new Question("Complete the HTML syntax for a link to index.html: <a ______>Home</a>", new String[0], -1, true, "href=\"index.html\"", "<a ", ">Home</a>"),
             },
             {
                 q("Which CSS property changes text color?","font-color","text-color","color","foreground",2),

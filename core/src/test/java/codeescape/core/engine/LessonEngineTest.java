@@ -3,6 +3,7 @@ package codeescape.core.engine;
 import codeescape.core.content.GameConfig;
 import codeescape.core.flow.FlowTransitions;
 import codeescape.core.model.GameSession;
+import codeescape.core.model.Question;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -156,5 +157,26 @@ public class LessonEngineTest {
         assertEquals(LessonEngine.AnswerResult.GAME_OVER, result);
         assertTrue(engine.getHearts() <= 0);
         assertTrue(FlowTransitions.shouldCommitSession(result));
+    }
+
+    @Test
+    void startNewLessonPreservesSyntaxPrefixAndSuffix() {
+        LessonEngine engine = new LessonEngine();
+        engine.startNewLesson(0);
+        // Questions are shuffled, so scan the whole lesson for the HTML link question.
+        boolean found = false;
+        for (int level = 1; level <= GameConfig.LEVEL_COUNT && !found; level++) {
+            for (int qi = 0; qi < GameConfig.QUESTIONS_PER_LEVEL; qi++) {
+                engine.setLevel(level);
+                engine.setQuestionIndex(qi);
+                Question q = engine.currentQuestion();
+                if (q.text.contains("index.html")) {
+                    found = true;
+                    assertEquals("<a ", q.syntaxPrefix, "syntaxPrefix must survive startNewLesson");
+                    assertEquals(">Home</a>", q.syntaxSuffix, "syntaxSuffix must survive startNewLesson");
+                }
+            }
+        }
+        assertTrue(found, "expected the HTML link question in the lesson");
     }
 }

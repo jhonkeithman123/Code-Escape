@@ -10,6 +10,32 @@ gradle_cmd() {
   echo ""; return
 }
 
+# Removes stale outputs that `gradle clean` does not cover. By default keeps release
+# artifacts in output/ and the icon generator sources in .tmp/icons. Pass --all to
+# wipe output/ and the whole .tmp/ as well.
+clean_stale() {
+  all_mode=0
+  if [ "${1:-}" = "--all" ]; then all_mode=1; fi
+  rm -rf "$ROOT/build" "$ROOT/dist" "$ROOT/out" 2>/dev/null || true
+  if [ -d "$ROOT/.tmp" ]; then
+    if [ "$all_mode" -eq 1 ]; then
+      rm -rf "$ROOT/.tmp" 2>/dev/null || true
+    else
+      for entry in "$ROOT/.tmp"/* "$ROOT"/.tmp/.[!.]*; do
+        [ -e "$entry" ] || continue
+        case "$entry" in "$ROOT/.tmp/icons") continue ;; esac
+        rm -rf "$entry" 2>/dev/null || true
+      done
+    fi
+  fi
+  if [ "$all_mode" -eq 1 ]; then
+    rm -rf "$ROOT/output" 2>/dev/null || true
+    echo "Removed ALL outputs: build/ dist/ out/ .tmp/ output/"
+  else
+    echo "Removed stale outputs: build/ dist/ out/ .tmp (kept output/ and .tmp/icons)"
+  fi
+}
+
 usage() {
   cat <<EOF
 Code Escape developer CLI (ce)
@@ -24,7 +50,7 @@ Commands:
   build [target]       Build targets: core, desktop, android, all (default: all)
   run [target]         Run app: desktop (default), android
   test [target]        Run tests: core, desktop, all (default: all)
-  clean                Clean Gradle build outputs
+  clean [--all]         Clean Gradle build outputs and stale artifacts (build/dist/out/.tmp); --all also wipes output/ and .tmp/
   release [target]     Package versioned artifacts into output/v$VERSION/ (core|desktop|android|all|-all)
   android [action]     Android helpers: devices, install, launch, run, release (default: devices)
   doctor               Check common prerequisites
@@ -141,7 +167,12 @@ case "$cmd" in
     if command -v java >/dev/null 2>&1; then java -version 2>&1 | head -n 1; fi
     ;;
   doctor) doctor ;;
-  clean) G="$(need_gradle)"; cd "$ROOT"; "$G" clean ;;
+  clean)
+    clean_all=0
+    if [ "${1:-}" = "--all" ] || [ "${1:-}" = "all" ]; then clean_all=1; shift; fi
+    G="$(need_gradle)"; cd "$ROOT"; "$G" clean
+    if [ "$clean_all" -eq 1 ]; then clean_stale --all; else clean_stale; fi
+    ;;
   build)
     target="${1:-all}"; G="$(need_gradle)"; cd "$ROOT"
     case "$target" in

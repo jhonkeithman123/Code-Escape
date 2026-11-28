@@ -25,13 +25,13 @@ class ModelBasicsTest {
     @Test
     void playerProfileDefaultsAndCtor() {
         PlayerProfile p = new PlayerProfile();
-        assertEquals("Boy", p.character);
+        assertEquals("Male", p.character);
         assertEquals(0, p.outfitVariant);
         assertEquals(0, p.savedXp);
         PlayerProfile named = new PlayerProfile("u", "e@x");
         assertEquals("u", named.username);
         assertEquals("e@x", named.email);
-        assertEquals("Boy", named.character);
+        assertEquals("Male", named.character);
     }
 
     @Test

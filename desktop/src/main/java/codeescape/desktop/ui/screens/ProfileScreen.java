@@ -1,5 +1,6 @@
 package codeescape.desktop.ui.screens;
 
+import codeescape.core.content.CharacterNames;
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import java.awt.*;
@@ -86,8 +87,8 @@ public final class ProfileScreen {
         box.add(Box.createVerticalStrut(6));
         box.add(r.playerLabel);
 
-        r.characterLabel = h.label("Character: " + selectedCharacter, 18,
-                "Girl".equalsIgnoreCase(selectedCharacter) ? h.pink() : h.cyan());
+        r.characterLabel = h.label("Character: " + CharacterNames.nameFor(selectedCharacter == null ? "Male" : selectedCharacter, selectedOutfit), 18,
+                "Female".equalsIgnoreCase(selectedCharacter) ? h.pink() : h.cyan());
         r.characterLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
         box.add(Box.createVerticalStrut(6));
         box.add(r.characterLabel);

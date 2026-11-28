@@ -48,7 +48,7 @@ public class FileProfileRepository implements ProfileRepository {
         PlayerProfile demo = profiles.get("demo");
         if (demo == null) {
             demo = new PlayerProfile("demo", emails.getOrDefault("demo", "demo@codeescape.local"));
-            demo.character = "Boy";
+            demo.character = "Male";
             demo.outfitVariant = 0;
             demo.selectedTop = 1; demo.selectedBottom = 1; demo.selectedShoes = 1; demo.selectedAccessory = 1;
             demo.lifetimeXp = scores.getOrDefault("demo", 0);
@@ -58,7 +58,7 @@ public class FileProfileRepository implements ProfileRepository {
         } else {
             if (demo.username == null || demo.username.isEmpty()) { demo.username = "demo"; changed = true; }
             if (demo.email == null || demo.email.isEmpty()) { demo.email = emails.getOrDefault("demo", "demo@codeescape.local"); changed = true; }
-            if (demo.character == null || demo.character.isEmpty()) { demo.character = "Boy"; changed = true; }
+            if (demo.character == null || demo.character.isEmpty()) { demo.character = "Male"; changed = true; }
             scores.putIfAbsent("demo", Math.max(0, demo.lifetimeXp));
         }
         if (changed) {
@@ -146,7 +146,10 @@ public class FileProfileRepository implements ProfileRepository {
                     accounts.put(name, data.getProperty(property, ""));
                     emails.put(name, data.getProperty("user." + key + ".email", ""));
                     PlayerProfile p = new PlayerProfile(name, emails.get(name));
-                    p.character = data.getProperty("user." + key + ".character", "Boy");
+                    String loadedCharacter = data.getProperty("user." + key + ".character", "Male");
+                    if ("Boy".equalsIgnoreCase(loadedCharacter)) loadedCharacter = "Male";
+                    if ("Girl".equalsIgnoreCase(loadedCharacter)) loadedCharacter = "Female";
+                    p.character = loadedCharacter;
                     try { p.outfitVariant = Math.max(0, Math.min(3, Integer.parseInt(data.getProperty("user." + key + ".outfit", "0")))); } catch (Exception ignored) { p.outfitVariant = 0; }
                     try { p.lifetimeXp = Math.max(0, Integer.parseInt(data.getProperty("user." + key + ".xp", String.valueOf(scores.getOrDefault(name, 0))))); } catch (Exception ignored) { p.lifetimeXp = scores.getOrDefault(name, 0); }
                     try { p.selectedTop = Integer.parseInt(data.getProperty("user." + key + ".style0", "1")); } catch (Exception ignored) { p.selectedTop = 1; }
@@ -221,7 +224,7 @@ public class FileProfileRepository implements ProfileRepository {
             data.setProperty("user." + key + ".email", emails.getOrDefault(name, ""));
             PlayerProfile p = profiles.get(name);
             if (p == null) p = new PlayerProfile(name, emails.getOrDefault(name, ""));
-            data.setProperty("user." + key + ".character", p.character == null ? "Boy" : p.character);
+            data.setProperty("user." + key + ".character", p.character == null ? "Male" : p.character);
             data.setProperty("user." + key + ".outfit", String.valueOf(p.outfitVariant));
             data.setProperty("user." + key + ".xp", String.valueOf(scores.getOrDefault(name, p.lifetimeXp)));
             data.setProperty("user." + key + ".style0", String.valueOf(p.selectedTop));

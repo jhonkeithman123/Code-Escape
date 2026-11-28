@@ -40,11 +40,13 @@ public class LessonEngine {
                         shuffledAnswers[a] = original.answers[oldIndex];
                         if (oldIndex == original.correct) shuffledCorrect = a;
                     }
-                    list.set(qi, new Question(original.text, shuffledAnswers, shuffledCorrect, false, original.expected));
+                    list.set(qi, new Question(original.text, shuffledAnswers, shuffledCorrect, false, original.expected,
+                            original.syntaxPrefix, original.syntaxSuffix));
                 } else {
                     list.set(qi, new Question(original.text,
                             original.answers == null ? new String[0] : original.answers.clone(),
-                            original.correct, original.syntax, original.expected));
+                            original.correct, original.syntax, original.expected,
+                            original.syntaxPrefix, original.syntaxSuffix));
                 }
             }
             sessionQuestions[i] = list.toArray(new Question[0]);

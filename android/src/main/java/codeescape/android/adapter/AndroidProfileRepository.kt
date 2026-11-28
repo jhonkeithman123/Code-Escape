@@ -33,7 +33,8 @@ class AndroidProfileRepository(context: Context) : ProfileRepository {
                 val o = users.optJSONObject(u) ?: continue
                 accounts[u] = o.optString("password", "")
                 val p = PlayerProfile(u, o.optString("email", ""))
-                p.character = o.optString("character", "Boy")
+                val loadedCharacter = o.optString("character", "Male")
+p.character = if (loadedCharacter.equals("Boy", ignoreCase = true)) "Male" else if (loadedCharacter.equals("Girl", ignoreCase = true)) "Female" else loadedCharacter
                 p.outfitVariant = o.optInt("outfitVariant", 0).coerceIn(0, 3)
                 p.selectedTop = o.optInt("selectedTop", 1)
                 p.selectedBottom = o.optInt("selectedBottom", 1)
@@ -54,7 +55,7 @@ class AndroidProfileRepository(context: Context) : ProfileRepository {
                 val o = JSONObject()
                 o.put("password", accounts[u] ?: "")
                 o.put("email", p.email ?: "")
-                o.put("character", p.character ?: "Boy")
+                o.put("character", p.character ?: "Male")
                 o.put("outfitVariant", p.outfitVariant)
                 o.put("selectedTop", p.selectedTop)
                 o.put("selectedBottom", p.selectedBottom)
@@ -74,7 +75,7 @@ class AndroidProfileRepository(context: Context) : ProfileRepository {
     private fun ensureDemoAccount() = synchronized(lock) {
         if (!accounts.containsKey("demo") || profiles["demo"] == null) {
             val demo = PlayerProfile("demo", "demo@codeescape.local")
-            demo.character = "Boy"
+            demo.character = "Male"
             demo.outfitVariant = 0
             demo.selectedTop = 1; demo.selectedBottom = 1; demo.selectedShoes = 1; demo.selectedAccessory = 1
             demo.lifetimeXp = 0; demo.savedXp = 0

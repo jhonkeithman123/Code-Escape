@@ -1,5 +1,6 @@
 package codeescape.desktop.ui.screens;
 
+import codeescape.core.content.CharacterNames;
 import codeescape.desktop.ui.components.BackgroundPanel;
 
 import javax.swing.*;
@@ -39,7 +40,7 @@ public final class CharacterScreen {
         p.setLayout(new BorderLayout(8, 8));
 
         JLabel topTitle = h.label("CHOOSE YOUR CHARACTER", 28,
-                "Girl".equalsIgnoreCase(h.getSelectedCharacter()) ? h.pink() : h.blue());
+                "Female".equalsIgnoreCase(h.getSelectedCharacter()) ? h.pink() : h.blue());
         topTitle.setHorizontalAlignment(SwingConstants.CENTER);
         topTitle.setBorder(new EmptyBorder(12, 0, 4, 0));
         p.add(topTitle, BorderLayout.NORTH);
@@ -95,8 +96,8 @@ public final class CharacterScreen {
 
         JPanel genders = new JPanel(new GridLayout(1, 2, 8, 0));
         genders.setOpaque(false);
-        JButton boy = h.smallBlue("BOY");
-        JButton girl = h.smallBlue("GIRL");
+        JButton boy = h.smallBlue("MALE");
+        JButton girl = h.smallBlue("FEMALE");
         genders.add(boy);
         genders.add(girl);
         options.add(genders);
@@ -112,7 +113,7 @@ public final class CharacterScreen {
         JButton[] variantButtons = new JButton[4];
         for (int i = 0; i < 4; i++) {
             final int variant = i;
-            variantButtons[i] = h.characterButton(h.characterVariantFile(h.getSelectedCharacter(), i), "VARIANT " + (i + 1));
+            variantButtons[i] = h.characterButton(h.characterVariantFile(h.getSelectedCharacter(), i), CharacterNames.nameFor(h.getSelectedCharacter(), i));
             variantButtons[i].setPreferredSize(new Dimension(150, 220));
             variantButtons[i].addActionListener(e -> {
                 String chosenCharacter = h.getSelectedCharacter();
@@ -120,7 +121,7 @@ public final class CharacterScreen {
                 h.setSelectedCharacter(chosenCharacter);
                 h.refreshVariantButtons(variantButtons);
                 h.refreshCharacterPreview(characterPreview, topTitle);
-                selectedLabel.setText("SELECTED: " + h.getSelectedCharacter().toUpperCase() + " — VARIANT " + (h.getSelectedOutfit() + 1));
+                selectedLabel.setText("SELECTED: " + CharacterNames.nameFor(h.getSelectedCharacter(), h.getSelectedOutfit()));
             });
             variants.add(variantButtons[i]);
         }
@@ -128,16 +129,22 @@ public final class CharacterScreen {
         center.add(options, BorderLayout.CENTER);
 
         boy.addActionListener(e -> {
-            h.setSelectedCharacter("Boy");
+            h.setSelectedCharacter("Male");
+            for (int i = 0; i < variantButtons.length; i++) {
+                variantButtons[i].setText(CharacterNames.nameFor("Male", i));
+            }
             h.refreshVariantImages(variantButtons);
             h.refreshCharacterPreview(characterPreview, topTitle);
-            selectedLabel.setText("SELECTED: BOY — VARIANT " + (h.getSelectedOutfit() + 1));
+            selectedLabel.setText("SELECTED: " + CharacterNames.nameFor("Male", h.getSelectedOutfit()));
         });
         girl.addActionListener(e -> {
-            h.setSelectedCharacter("Girl");
+            h.setSelectedCharacter("Female");
+            for (int i = 0; i < variantButtons.length; i++) {
+                variantButtons[i].setText(CharacterNames.nameFor("Female", i));
+            }
             h.refreshVariantImages(variantButtons);
             h.refreshCharacterPreview(characterPreview, topTitle);
-            selectedLabel.setText("SELECTED: GIRL — VARIANT " + (h.getSelectedOutfit() + 1));
+            selectedLabel.setText("SELECTED: " + CharacterNames.nameFor("Female", h.getSelectedOutfit()));
         });
 
         JPanel bottom = new JPanel(new FlowLayout(FlowLayout.CENTER));
@@ -150,7 +157,7 @@ public final class CharacterScreen {
 
         h.refreshVariantButtons(variantButtons);
         h.refreshCharacterPreview(characterPreview, topTitle);
-        selectedLabel.setText("SELECTED: " + h.getSelectedCharacter().toUpperCase() + " — VARIANT " + (h.getSelectedOutfit() + 1));
+        selectedLabel.setText("SELECTED: " + CharacterNames.nameFor(h.getSelectedCharacter(), h.getSelectedOutfit()));
         return p;
     }
 }

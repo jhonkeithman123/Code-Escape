@@ -1,5 +1,6 @@
 package codeescape.desktop.ui.screens;
 
+import codeescape.core.content.CharacterNames;
 import javax.swing.*;
 import java.awt.*;
 import java.util.function.Consumer;
@@ -86,8 +87,8 @@ public final class DashboardScreen {
         r.dashboardAvatar.setAlignmentX(Component.CENTER_ALIGNMENT);
         characterCard.add(r.dashboardAvatar);
 
-        r.dashboardCharacterLabel = h.label((selectedCharacter == null ? "BOY" : selectedCharacter).toUpperCase(), 25,
-                "Girl".equalsIgnoreCase(selectedCharacter) ? h.pink() : h.cyan());
+        r.dashboardCharacterLabel = h.label(CharacterNames.nameFor(selectedCharacter == null ? "Male" : selectedCharacter, selectedOutfit).toUpperCase(), 25,
+                "Female".equalsIgnoreCase(selectedCharacter) ? h.pink() : h.cyan());
         r.dashboardCharacterLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
         characterCard.add(Box.createVerticalStrut(4));
         characterCard.add(r.dashboardCharacterLabel);

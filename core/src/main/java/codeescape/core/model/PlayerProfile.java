@@ -3,7 +3,7 @@ package codeescape.core.model;
 public class PlayerProfile {
     public String username;
     public String email;
-    public String character = "Boy";
+    public String character = "Male";
     public int outfitVariant = 0; // 0..3
     public int selectedTop = 1;
     public int selectedBottom = 1;

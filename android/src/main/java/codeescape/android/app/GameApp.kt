@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -21,12 +22,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
@@ -37,14 +43,18 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import codeescape.android.render.SpriteAssets
 import codeescape.android.ui.AssetEndingScene
 import codeescape.android.ui.AssetRunningTransition
+import codeescape.core.content.CharacterNames
 import codeescape.core.content.GameConfig
 import codeescape.core.content.LevelMetadata
 import codeescape.core.content.StoryContent
 import codeescape.core.flow.FlowState
 import codeescape.core.flow.FlowTransitions
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 @Composable
 fun GameApp(activity: Activity) {
@@ -52,6 +62,41 @@ fun GameApp(activity: Activity) {
     val app = remember { GameAppState(context) }
     val nav = rememberNavController()
     val lifecycleOwner = LocalLifecycleOwner.current
+
+    // Warm the most-used artwork while the first screen is still composing. Decoding
+    // happens on IO so the UI thread never blocks; later screens then hit the cache.
+    LaunchedEffect(app.currentProfile?.username) {
+        withContext(Dispatchers.IO) {
+            val metrics = context.resources.displayMetrics
+            SpriteAssets.preload(
+                context,
+                listOf("castle.png", "level1.png", "level2.png", "level3.png", "level4.png", "level5.png"),
+                metrics.widthPixels,
+                metrics.heightPixels,
+                opaque = true
+            )
+            SpriteAssets.preload(
+                context,
+                listOf("logo.png", "golden_key.png", "treasure_chest_real.png", "treasure_chest_body.png", "treasure_chest_lid.png", "treasure_note.png"),
+                0,
+                0
+            )
+            // Warm the selected character's run/preview/victory art too.
+            val profile = app.currentProfile
+            if (profile != null) {
+                val isGirl = (profile.character ?: "Male").equals("Female", ignoreCase = true)
+                val variant = (profile.outfitVariant ?: 0).coerceIn(0, 3)
+                SpriteAssets.loadIsolatedWalkFrames(context, SpriteAssets.runnerOutfitFile(isGirl, variant))
+                SpriteAssets.loadSampledBitmap(
+                    context,
+                    SpriteAssets.standingOrVariantFile(isGirl, variant),
+                    metrics.widthPixels / 2,
+                    metrics.heightPixels / 2
+                )
+                SpriteAssets.loadBitmap(context, SpriteAssets.victoryPoseFile(isGirl, variant))
+            }
+        }
+    }
 
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, event ->
@@ -140,9 +185,10 @@ private fun routeFor(state: FlowState): String = FlowTransitions.routePath(state
 @Composable
 fun AssetImage(name: String, modifier: Modifier = Modifier, contentScale: ContentScale = ContentScale.Fit) {
     val context = LocalContext.current
-    val bitmap by produceState<android.graphics.Bitmap?>(initialValue = null, name) {
-        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            codeescape.android.render.SpriteAssets.loadBitmap(context, name)
+    val cached = remember(name) { SpriteAssets.cachedBitmap(name) }
+    val bitmap by produceState<android.graphics.Bitmap?>(initialValue = cached, name) {
+        value = withContext(Dispatchers.IO) {
+            SpriteAssets.loadBitmap(context, name)
         }
     }
     val bmp = bitmap
@@ -152,12 +198,21 @@ fun AssetImage(name: String, modifier: Modifier = Modifier, contentScale: Conten
 }
 
 @Composable
-fun BackgroundImage(name: String, modifier: Modifier = Modifier, alpha: Float = 1f) {
+fun BackgroundImage(name: String, modifier: Modifier = Modifier, alpha: Float = 1f, opaque: Boolean = false) {
     val context = LocalContext.current
-    val bitmap by produceState<android.graphics.Bitmap?>(initialValue = null, name) {
-        val metrics = context.resources.displayMetrics
-        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            codeescape.android.render.SpriteAssets.loadSampledBitmap(context, name, metrics.widthPixels, metrics.heightPixels)
+    val metrics = context.resources.displayMetrics
+    val cached = remember(name, metrics.widthPixels, metrics.heightPixels, opaque) {
+        SpriteAssets.cachedSampledBitmap(name, metrics.widthPixels, metrics.heightPixels)
+    }
+    val bitmap by produceState<android.graphics.Bitmap?>(
+        initialValue = cached,
+        name,
+        metrics.widthPixels,
+        metrics.heightPixels,
+        opaque
+    ) {
+        value = withContext(Dispatchers.IO) {
+            SpriteAssets.loadSampledBitmap(context, name, metrics.widthPixels, metrics.heightPixels, opaque)
         }
     }
     val bmp = bitmap
@@ -169,7 +224,7 @@ fun BackgroundImage(name: String, modifier: Modifier = Modifier, alpha: Float = 
 @Composable
 fun ScreenScaffold(bg: String? = null, overlayAlpha: Float = 0.45f, content: @Composable ColumnScope.() -> Unit) {
     Box(Modifier.fillMaxSize()) {
-        if (bg != null) BackgroundImage(bg, Modifier.fillMaxSize())
+        if (bg != null) BackgroundImage(bg, Modifier.fillMaxSize(), opaque = true)
         Box(Modifier.fillMaxSize().background(
             Brush.verticalGradient(listOf(Color(0xAA071522), Color(0xCC071522).copy(alpha = overlayAlpha.coerceIn(0.2f, 0.95f))))
         ))
@@ -201,17 +256,18 @@ fun WelcomeScreen(app: GameAppState) {
 fun LoadingScreen(app: GameAppState) {
     var progress by remember { mutableStateOf(0f) }
     val profile = app.currentProfile
-    val isGirl = (profile?.character ?: "Boy").equals("Girl", ignoreCase = true)
+    val isGirl = (profile?.character ?: "Male").equals("Female", ignoreCase = true)
     val variant = (profile?.outfitVariant ?: 0).coerceIn(0, 3)
     val context = LocalContext.current
-    val frames by produceState<List<android.graphics.Bitmap>?>(initialValue = null, isGirl, variant) {
-        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            val runFile = codeescape.android.render.SpriteAssets.runnerOutfitFile(isGirl, variant)
-            codeescape.android.render.SpriteAssets.loadIsolatedWalkFrames(context, runFile)
-                ?: codeescape.android.render.SpriteAssets.loadIsolatedWalkFrames(
-                    context,
-                    if (isGirl) "modern_girl_walk.png" else "modern_boy_walk.png"
-                )
+    val runFile = SpriteAssets.runnerOutfitFile(isGirl, variant)
+    val fallbackRunFile = if (isGirl) "modern_girl_walk.png" else "modern_boy_walk.png"
+    val cachedFrames = remember(runFile, fallbackRunFile) {
+        SpriteAssets.cachedWalkFrames(runFile) ?: SpriteAssets.cachedWalkFrames(fallbackRunFile)
+    }
+    val frames by produceState<List<android.graphics.Bitmap>?>(initialValue = cachedFrames, isGirl, variant) {
+        value = withContext(Dispatchers.IO) {
+            SpriteAssets.loadIsolatedWalkFrames(context, runFile)
+                ?: SpriteAssets.loadIsolatedWalkFrames(context, fallbackRunFile)
         }
     }
     LaunchedEffect(Unit) {
@@ -224,7 +280,7 @@ fun LoadingScreen(app: GameAppState) {
         progress = 1f
         app.onLoadingFinished()
     }
-    ScreenScaffold(bg = "loading.png", overlayAlpha = 0.5f) {
+    ScreenScaffold(bg = "castle.png", overlayAlpha = 0.3f) {
         Text("Loading assets...", fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(16.dp))
         Box(
@@ -342,10 +398,26 @@ fun RegisterScreen(app: GameAppState) {
 @Composable
 fun CharacterScreen(app: GameAppState) {
     val p = app.currentProfile
-    var isGirl by remember(p?.username) { mutableStateOf((p?.character ?: "Boy").equals("Girl", ignoreCase = true)) }
+    var isGirl by remember(p?.username) { mutableStateOf((p?.character ?: "Male").equals("Female", ignoreCase = true)) }
     var selectedVariant by remember(p?.username) { mutableStateOf((p?.outfitVariant ?: 0).coerceIn(0, 3)) }
     // Highlight follows selection for sensible preview/confirm behavior (preview shown only when a variant is highlighted/selected).
     var highlightedVariant by remember(p?.username) { mutableStateOf<Int?>((p?.outfitVariant ?: 0).coerceIn(0, 3)) }
+
+    // Preload all four variants for the chosen gender so switching previews is instant.
+    val previewContext = LocalContext.current
+    val previewMetrics = previewContext.resources.displayMetrics
+    LaunchedEffect(isGirl) {
+        withContext(Dispatchers.IO) {
+            for (v in 0..3) {
+                SpriteAssets.loadSampledBitmap(
+                    previewContext,
+                    SpriteAssets.standingOrVariantFile(isGirl, v),
+                    previewMetrics.widthPixels / 2,
+                    previewMetrics.heightPixels / 2
+                )
+            }
+        }
+    }
 
     ScreenScaffold(bg = "level1.png", overlayAlpha = 0.5f) {
         Text("Choose Your Character", fontSize = 24.sp, fontWeight = FontWeight.Bold)
@@ -364,14 +436,14 @@ fun CharacterScreen(app: GameAppState) {
             ) {
                 Text("Gender", color = Color(0xFF9FD8FF), fontSize = 13.sp)
                 CharacterSelectButton(
-                    text = "Girls",
+                    text = "Female",
                     selected = isGirl,
                     onClick = { isGirl = true },
                     modifier = Modifier.fillMaxWidth(),
                     compact = true
                 )
                 CharacterSelectButton(
-                    text = "Boys",
+                    text = "Male",
                     selected = !isGirl,
                     onClick = { isGirl = false },
                     modifier = Modifier.fillMaxWidth(),
@@ -390,7 +462,7 @@ fun CharacterScreen(app: GameAppState) {
                 Text("Variants", color = Color(0xFF9FD8FF), fontSize = 13.sp)
                 (0..3).forEach { i ->
                     CharacterSelectButton(
-                        text = "Variant ${i + 1}",
+                        text = CharacterNames.nameFor(if (isGirl) "Female" else "Male", i),
                         selected = selectedVariant == i,
                         highlighted = highlightedVariant == i,
                         onClick = {
@@ -416,12 +488,15 @@ fun CharacterScreen(app: GameAppState) {
                 ) {
                     val previewVariant = highlightedVariant
                     if (previewVariant != null) {
-                        val previewName = codeescape.android.render.SpriteAssets.standingOrVariantFile(isGirl, previewVariant)
+                        val previewName = SpriteAssets.standingOrVariantFile(isGirl, previewVariant)
                         val ctx = LocalContext.current
                         val metrics = ctx.resources.displayMetrics
-                        val bmp by produceState<android.graphics.Bitmap?>(initialValue = null, previewName) {
-                            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                codeescape.android.render.SpriteAssets.loadSampledBitmap(
+                        val cachedPreview = remember(previewName, metrics.widthPixels, metrics.heightPixels) {
+                            SpriteAssets.cachedSampledBitmap(previewName, metrics.widthPixels / 2, metrics.heightPixels / 2)
+                        }
+                        val bmp by produceState<android.graphics.Bitmap?>(initialValue = cachedPreview, previewName) {
+                            value = withContext(Dispatchers.IO) {
+                                SpriteAssets.loadSampledBitmap(
                                     ctx, previewName, metrics.widthPixels / 2, metrics.heightPixels / 2
                                 )
                             }
@@ -434,7 +509,7 @@ fun CharacterScreen(app: GameAppState) {
                                 verticalArrangement = Arrangement.Center
                             ) {
                                 Text(
-                                    "${if (isGirl) "Girl" else "Boy"} • Variant ${previewVariant + 1}",
+                                    "${if (isGirl) "Female" else "Male"} • ${CharacterNames.nameFor(if (isGirl) "Female" else "Male", previewVariant)}",
                                     color = Color(0xFFFFE08A),
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -448,7 +523,7 @@ fun CharacterScreen(app: GameAppState) {
                             }
                         } else {
                             Text(
-                                "Preview unavailable for ${if (isGirl) "Girl" else "Boy"} Variant ${previewVariant + 1}",
+                                "Preview unavailable for ${CharacterNames.nameFor(if (isGirl) "Female" else "Male", previewVariant)}",
                                 color = Color.White.copy(alpha = 0.85f),
                                 textAlign = TextAlign.Center
                             )
@@ -466,7 +541,7 @@ fun CharacterScreen(app: GameAppState) {
 
         Spacer(Modifier.height(16.dp))
         Button(
-            onClick = { app.saveCharacter(if (isGirl) "Girl" else "Boy", selectedVariant) },
+            onClick = { app.saveCharacter(if (isGirl) "Female" else "Male", selectedVariant) },
             modifier = Modifier.fillMaxWidth(0.6f)
         ) { Text("Confirm") }
     }
@@ -519,7 +594,7 @@ fun StoryScreen(app: GameAppState) {
         onDispose { app.stopNarration() }
     }
     Box(Modifier.fillMaxSize()) {
-        BackgroundImage(page.backgroundImage, Modifier.fillMaxSize())
+        BackgroundImage(page.backgroundImage, Modifier.fillMaxSize(), opaque = true)
         Box(Modifier.fillMaxSize().background(Color(0x88071522)))
         Column(Modifier.fillMaxSize().padding(20.dp).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
             Spacer(Modifier.height(24.dp))
@@ -634,8 +709,8 @@ fun DashboardScreen(app: GameAppState) {
         Text("WELCOME, ${(app.currentUsername ?: "PLAYER").uppercase()}", color = Color(0xFFF2EFE2), fontSize = 15.sp)
         Card(colors = CardDefaults.cardColors(containerColor = Color(0xE6051C43)), shape = RoundedCornerShape(18.dp)) {
             Column(Modifier.padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("${(p?.character ?: "BOY").uppercase()}", fontSize = 22.sp, fontWeight = FontWeight.Bold,
-                    color = if ((p?.character ?: "Boy").equals("Girl", ignoreCase = true)) Color(0xFFFF8FD0) else Color(0xFF58DAFF))
+                Text("${CharacterNames.nameFor(p?.character ?: "Male", (p?.outfitVariant ?: 0).coerceIn(0, 3)).uppercase()}", fontSize = 22.sp, fontWeight = FontWeight.Bold,
+                    color = if ((p?.character ?: "Male").equals("Female", ignoreCase = true)) Color(0xFFFF8FD0) else Color(0xFF58DAFF))
                 Spacer(Modifier.height(4.dp))
                 Text("★  XP: $displayedXp", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFD54A))
             }
@@ -676,7 +751,7 @@ fun ProfileScreen(app: GameAppState) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Player: ${p?.username ?: "-"}")
                 Text("Email: ${p?.email ?: "-"}")
-                Text("Character: ${p?.character ?: "-"} (variant ${(p?.outfitVariant ?: 0) + 1})")
+                Text("Character: ${CharacterNames.nameFor(p?.character ?: "Male", (p?.outfitVariant ?: 0).coerceIn(0, 3))}")
                 Text("Total XP: ${p?.lifetimeXp ?: 0}")
                 Text("Correct Answers: ${session.correctAnswers}")
                 Text("Current Level: ${session.level}")
@@ -701,7 +776,7 @@ fun QuestionScreen(app: GameAppState) {
             app.screen == FlowState.QUESTION && app.questionTimeLeft > 0
         ) {
             delay(1000)
-            if (app.isResumed && !app.answered && !app.awaitingAdvance && !app.exitDialogShown && app.screen == FlowState.QUESTION) {
+            if (app.isResumed && !app.answered && !app.awaitingAdvance && !app.exitDialogShown && app.screen == FlowState.QUESTION && !app.syntaxFieldFocused) {
                 app.questionTimeLeft -= 1
                 if (app.questionTimeLeft <= 0) {
                     app.timeoutQuestion()
@@ -711,9 +786,9 @@ fun QuestionScreen(app: GameAppState) {
     }
 
     Box(Modifier.fillMaxSize()) {
-        BackgroundImage(meta.backgroundImage, Modifier.fillMaxSize())
+        BackgroundImage(meta.backgroundImage, Modifier.fillMaxSize(), opaque = true)
         Box(Modifier.fillMaxSize().background(Color(0x9910212F)))
-        Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Column(Modifier.fillMaxSize().padding(16.dp).imePadding()) {
             @OptIn(ExperimentalFoundationApi::class)
             Row(
                 modifier = Modifier
@@ -739,15 +814,6 @@ fun QuestionScreen(app: GameAppState) {
                     Spacer(Modifier.height(14.dp))
                     val locked = app.answered || app.awaitingAdvance
                     if (q.syntax) {
-                        OutlinedTextField(
-                            value = app.syntaxInput,
-                            onValueChange = { app.syntaxInput = it },
-                            label = { Text("Type the exact answer/syntax") },
-                            modifier = Modifier.fillMaxWidth(),
-                            enabled = !locked,
-                            singleLine = false,
-                            minLines = 2
-                        )
                         Spacer(Modifier.height(8.dp))
                         val symbolKeys = listOf(
                             "<", ">", "=", "/", "{", "}", "(", ")", "[", "]",
@@ -770,8 +836,6 @@ fun QuestionScreen(app: GameAppState) {
                                 }
                             }
                         }
-                        Spacer(Modifier.height(10.dp))
-                        Button(onClick = { app.submitSyntax() }, enabled = !locked) { Text("Submit") }
                     } else {
                         val answers = q.answers ?: emptyArray()
                         val answerPairs = answers.mapIndexed { idx, ans -> idx to (ans ?: "") }.chunked(2)
@@ -822,6 +886,42 @@ fun QuestionScreen(app: GameAppState) {
                     }
                 }
             }
+            if (q.syntax) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    if (!q.syntaxPrefix.isNullOrEmpty()) {
+                        Text(q.syntaxPrefix!!, color = Color.White, fontSize = 16.sp, maxLines = 1, softWrap = false)
+                    }
+                    OutlinedTextField(
+                        value = app.syntaxInput,
+                        onValueChange = { app.syntaxInput = it },
+                        label = { Text("Type the exact answer/syntax") },
+                        leadingIcon = {
+                            IconButton(
+                                onClick = { if (!(app.answered || app.awaitingAdvance)) app.submitSyntax() },
+                                enabled = !(app.answered || app.awaitingAdvance),
+                                colors = IconButtonDefaults.iconButtonColors(
+                                    containerColor = Color(0xFFFFD54A),
+                                    contentColor = Color(0xFF0A1A33),
+                                    disabledContainerColor = Color(0xFF555555),
+                                    disabledContentColor = Color(0xFFAAAAAA)
+                                ),
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Text("➤", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            }
+                        },
+                        modifier = Modifier.weight(1f).onFocusChanged { state -> app.syntaxFieldFocused = state.isFocused },
+                        enabled = !(app.answered || app.awaitingAdvance),
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { if (!(app.answered || app.awaitingAdvance)) app.submitSyntax() })
+                    )
+                    if (!q.syntaxSuffix.isNullOrEmpty()) {
+                        Text(q.syntaxSuffix!!, color = Color.White, fontSize = 16.sp, maxLines = 1, softWrap = false)
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+            }
             Spacer(Modifier.height(10.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 OutlinedButton(onClick = { app.openProfile() }) { Text("Profile") }
@@ -867,13 +967,19 @@ fun QuestionScreen(app: GameAppState) {
 @Composable
 fun RunningScreen(app: GameAppState) {
     val p = app.currentProfile
-    val isGirl = (p?.character ?: "Boy").equals("Girl", ignoreCase = true)
+    val isGirl = (p?.character ?: "Male").equals("Female", ignoreCase = true)
     val variant = (p?.outfitVariant ?: 0).coerceIn(0, 3)
+    val backgroundName = LevelMetadata.of(app.engine.level).backgroundImage
     Box(Modifier.fillMaxSize()) {
-        AssetRunningTransition(isGirl = isGirl, variantIndex = variant, onFinished = { app.onRunningFinished() })
+        AssetRunningTransition(
+            isGirl = isGirl,
+            variantIndex = variant,
+            backgroundName = backgroundName,
+            onFinished = { app.onRunningFinished() }
+        )
         Column(Modifier.align(Alignment.TopCenter).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(if (app.runningReason == GameAppState.RunningReason.GAME_COMPLETE) "Final Run..." else "Running...", color = Color.White, fontWeight = FontWeight.Bold)
-            Text("Level ${app.engine.level} • ${p?.character ?: "Hero"}", color = Color.White.copy(alpha = 0.9f), fontSize = 13.sp)
+            Text("Level ${app.engine.level} • ${CharacterNames.nameFor(p?.character ?: "Male", (p?.outfitVariant ?: 0).coerceIn(0, 3))}", color = Color.White.copy(alpha = 0.9f), fontSize = 13.sp)
         }
     }
 }
@@ -881,13 +987,14 @@ fun RunningScreen(app: GameAppState) {
 @Composable
 fun EndingScreen(app: GameAppState) {
     val p = app.currentProfile
-    val isGirl = (p?.character ?: "Boy").equals("Girl", ignoreCase = true)
+    val isGirl = (p?.character ?: "Male").equals("Female", ignoreCase = true)
     val variant = (p?.outfitVariant ?: 0).coerceIn(0, 3)
     Box(Modifier.fillMaxSize()) {
         AssetEndingScene(
             isGirl = isGirl,
             variantIndex = variant,
             initialChestOpened = app.endingChestOpened || app.endingTreasureDialogShown || app.endingXpDialogShown,
+            backgroundName = "castle.png",
             onOpened = { app.onEndingChestOpened() }
         )
         Column(

@@ -35,17 +35,34 @@ fun AssetEndingScene(
     isGirl: Boolean,
     variantIndex: Int,
     initialChestOpened: Boolean = false,
+    backgroundName: String? = "castle.png",
     onOpened: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    var victory by remember { mutableStateOf<Bitmap?>(null) }
-    var keyBmp by remember { mutableStateOf<Bitmap?>(null) }
-    var closedChest by remember { mutableStateOf<Bitmap?>(null) }
-    var chestBody by remember { mutableStateOf<Bitmap?>(null) }
-    var chestLid by remember { mutableStateOf<Bitmap?>(null) }
+    val metrics = context.resources.displayMetrics
+    var background by remember(backgroundName) {
+        mutableStateOf(
+            backgroundName?.let {
+                SpriteAssets.cachedSampledBitmap(it, metrics.widthPixels, metrics.heightPixels)
+            }
+        )
+    }
+    var victory by remember(isGirl, variantIndex) {
+        mutableStateOf(
+            SpriteAssets.cachedBitmap(SpriteAssets.victoryPoseFile(isGirl, variantIndex))
+                ?: SpriteAssets.cachedBitmap(SpriteAssets.standingOrVariantFile(isGirl, variantIndex))
+        )
+    }
+    var keyBmp by remember { mutableStateOf(SpriteAssets.cachedBitmap("golden_key.png")) }
+    var closedChest by remember { mutableStateOf(SpriteAssets.cachedBitmap("treasure_chest_real.png")) }
+    var chestBody by remember { mutableStateOf(SpriteAssets.cachedBitmap("treasure_chest_body.png")) }
+    var chestLid by remember { mutableStateOf(SpriteAssets.cachedBitmap("treasure_chest_lid.png")) }
 
-    LaunchedEffect(isGirl, variantIndex) {
+    LaunchedEffect(isGirl, variantIndex, backgroundName) {
         withContext(Dispatchers.IO) {
+            background = backgroundName?.let { name ->
+                SpriteAssets.loadSampledBitmap(context, name, metrics.widthPixels, metrics.heightPixels, opaque = true)
+            }
             victory = SpriteAssets.loadBitmap(context, SpriteAssets.victoryPoseFile(isGirl, variantIndex))
                 ?: SpriteAssets.loadBitmap(context, SpriteAssets.standingOrVariantFile(isGirl, variantIndex))
             keyBmp = SpriteAssets.loadBitmap(context, "golden_key.png")
@@ -107,7 +124,23 @@ fun AssetEndingScene(
     }) {
         val w = size.width
         val h = size.height
-        drawRect(color = Color(0xFF0B1D3A), size = size)
+        // Desktop parity: the chest/victory scene is drawn over the castle background
+        // (desktop EndingScreen wraps the scene in a BackgroundPanel("castle.png")).
+        val bg = background
+        if (bg != null) {
+            val bgScale = max(w / bg.width, h / bg.height)
+            val bgW = max(1f, bg.width * bgScale)
+            val bgH = max(1f, bg.height * bgScale)
+            drawImage(
+                image = bg.asImageBitmap(),
+                dstOffset = IntOffset(((w - bgW) / 2f).toInt(), ((h - bgH) / 2f).toInt()),
+                dstSize = IntSize(bgW.toInt().coerceAtLeast(1), bgH.toInt().coerceAtLeast(1))
+            )
+            // Slight scrim keeps the chest/key/character readable over the bright scenery.
+            drawRect(color = Color(0x5208121E), size = size)
+        } else {
+            drawRect(color = Color(0xFF0B1D3A), size = size)
+        }
 
         // Reserve top space for overlay title/instructions so chest does not cover them.
         val topSafe = max(120f, h * 0.24f)

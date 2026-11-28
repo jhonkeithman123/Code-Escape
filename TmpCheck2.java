@@ -1,0 +1,1 @@
+import codeescape.core.engine.LessonEngine; import codeescape.core.model.Question; public class TmpCheck2 { public static void main(String[] a){ LessonEngine e=new LessonEngine(); e.startNewLesson(0); for(int i=0;i<10;i++){ Question q=e.currentQuestion(); System.out.println(i+": "+q.text+" | prefix=["+q.syntaxPrefix+"] suffix=["+q.syntaxSuffix+"]"); e.submitSyntax("x"); } } }

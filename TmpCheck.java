@@ -1,0 +1,1 @@
+import codeescape.core.content.QuestionBank; import codeescape.core.model.Question; public class TmpCheck { public static void main(String[] a){ Question[][] all=QuestionBank.all(); for(Question q: all[0]) if(q.text.contains("index.html")) System.out.println("prefix=["+q.syntaxPrefix+"] suffix=["+q.syntaxSuffix+"] expected=["+q.expected+"]"); } }

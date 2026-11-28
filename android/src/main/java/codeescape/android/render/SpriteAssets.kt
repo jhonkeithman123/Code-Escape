@@ -13,26 +13,92 @@ import java.util.concurrent.ConcurrentHashMap
 object SpriteAssets {
     private val bitmapCache = ConcurrentHashMap<String, Bitmap>()
     private val walkFrameCache = ConcurrentHashMap<String, List<Bitmap>>()
+    private val loadLocks = ConcurrentHashMap<String, Any>()
+    private val missing = ConcurrentHashMap.newKeySet<String>()
 
     /**
      * Loads a bundled image, cached by name. Prefer [loadSampledBitmap] for large
      * artwork so the decoded size matches what is actually displayed.
      */
-    fun loadBitmap(context: Context, name: String): Bitmap? {
-        return bitmapCache.getOrPut(name) { decode(context, name, 0, 0) }
-    }
+    fun loadBitmap(context: Context, name: String): Bitmap? = load(context, name, 0, 0, opaque = false)
 
     /**
      * Loads a bundled image downsampled to roughly the requested dimensions.
      * Uses BitmapFactory's inSampleSize so full-size artwork never sits in memory.
+     *
+     * @param opaque use RGB_565 (no alpha) for backgrounds: ~2x less memory and faster decode.
      */
-    fun loadSampledBitmap(context: Context, name: String, reqWidth: Int, reqHeight: Int): Bitmap? {
+    fun loadSampledBitmap(
+        context: Context,
+        name: String,
+        reqWidth: Int,
+        reqHeight: Int,
+        opaque: Boolean = false
+    ): Bitmap? {
         if (reqWidth <= 0 || reqHeight <= 0) return loadBitmap(context, name)
-        val key = "$name@${reqWidth}x${reqHeight}"
-        return bitmapCache.getOrPut(key) { decode(context, name, reqWidth, reqHeight) }
+        return load(context, name, reqWidth, reqHeight, opaque)
     }
 
-    private fun decode(context: Context, name: String, reqWidth: Int, reqHeight: Int): Bitmap? {
+    /** Cache-only lookup for the full-size bitmap (never decodes; safe on the UI thread). */
+    fun cachedBitmap(name: String): Bitmap? = bitmapCache[name]
+
+    /** Cache-only lookup for a sampled bitmap (never decodes; safe on the UI thread). */
+    fun cachedSampledBitmap(name: String, reqWidth: Int, reqHeight: Int): Bitmap? {
+        if (reqWidth <= 0 || reqHeight <= 0) return cachedBitmap(name)
+        return bitmapCache[sampledKey(name, reqWidth, reqHeight)] ?: bitmapCache[name]
+    }
+
+    /**
+     * Warms the cache on a background thread. Preloading common backgrounds during the
+     * loading phase removes the blank-frame/first-paint decode stalls on slow devices.
+     */
+    fun preload(
+        context: Context,
+        names: Collection<String>,
+        reqWidth: Int,
+        reqHeight: Int,
+        opaque: Boolean = false
+    ) {
+        for (name in names) {
+            try {
+                loadSampledBitmap(context, name, reqWidth, reqHeight, opaque)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun sampledKey(name: String, reqWidth: Int, reqHeight: Int) = "$name@${reqWidth}x$reqHeight"
+
+    private fun load(context: Context, name: String, reqWidth: Int, reqHeight: Int, opaque: Boolean): Bitmap? {
+        if (reqWidth <= 0 || reqHeight <= 0) {
+            bitmapCache[name]?.let { return it }
+            if (name in missing) return null
+            return synchronized(lockFor(name)) {
+                bitmapCache[name]?.let { return it }
+                if (name in missing) return null
+                val bmp = decode(context, name, 0, 0, opaque = false)
+                if (bmp != null) bitmapCache[name] = bmp else missing.add(name)
+                bmp
+            }
+        }
+
+        val key = sampledKey(name, reqWidth, reqHeight)
+        bitmapCache[key]?.let { return it }
+        bitmapCache[name]?.let { return it }
+        if (key in missing) return null
+        return synchronized(lockFor(key)) {
+            bitmapCache[key]?.let { return it }
+            bitmapCache[name]?.let { return it }
+            if (key in missing) return null
+            val bmp = decode(context, name, reqWidth, reqHeight, opaque)
+            if (bmp != null) bitmapCache[key] = bmp else missing.add(key)
+            bmp
+        }
+    }
+
+    private fun lockFor(key: String): Any = loadLocks.computeIfAbsent(key) { Any() }
+
+    private fun decode(context: Context, name: String, reqWidth: Int, reqHeight: Int, opaque: Boolean): Bitmap? {
         return try {
             if (reqWidth <= 0 || reqHeight <= 0) {
                 context.assets.open(name).use { input ->
@@ -43,9 +109,11 @@ object SpriteAssets {
                 context.assets.open(name).use { input ->
                     BitmapFactory.decodeStream(BufferedInputStream(input), null, bounds)
                 }
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
                 val options = BitmapFactory.Options().apply {
                     inSampleSize = computeSampleSize(bounds.outWidth, bounds.outHeight, reqWidth, reqHeight)
-                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                    inPreferredConfig = if (opaque) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
+                    inScaled = false
                 }
                 context.assets.open(name).use { input ->
                     BitmapFactory.decodeStream(BufferedInputStream(input), null, options)
@@ -67,6 +135,9 @@ object SpriteAssets {
         }
         return sample
     }
+
+    /** Cache-only lookup for trimmed walk/run frames (never decodes; safe on the UI thread). */
+    fun cachedWalkFrames(file: String): List<Bitmap>? = walkFrameCache[file]
 
     fun runnerOutfitFile(isGirl: Boolean, variantIndex: Int): String {
         val gender = if (isGirl) "girl" else "boy"

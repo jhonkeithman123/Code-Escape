@@ -29,7 +29,10 @@ public final class QuestionScreen {
         public JPanel answerGrid;
         public JButton[] answerButtons = new JButton[4];
         public JPanel syntaxPanel;
+        public JPanel syntaxInputRow;
+        public JLabel syntaxPrefixLabel;
         public JTextField syntaxAnswerField;
+        public JLabel syntaxSuffixLabel;
         public JButton syntaxSubmitButton;
         public HudRefs hud = new HudRefs();
     }
@@ -47,13 +50,15 @@ public final class QuestionScreen {
 
     /** Prepares question UI for a loaded question (presentation only; controller owns timing/progression). */
     public static void renderQuestion(Refs r, String counterText, String questionHtml, boolean syntax,
-                                      String[] answers, String syntaxPromptPlaceholder) {
+                                      String[] answers, String syntaxPromptPlaceholder, String syntaxPrefix, String syntaxSuffix) {
         if (r == null) return;
         if (r.questionCounterLabel != null && counterText != null) r.questionCounterLabel.setText(counterText);
         if (r.questionLabel != null && questionHtml != null) r.questionLabel.setText(questionHtml);
         if (r.answerGrid != null) r.answerGrid.setVisible(!syntax);
         if (r.syntaxPanel != null) r.syntaxPanel.setVisible(syntax);
         if (syntax) {
+            if (r.syntaxPrefixLabel != null) r.syntaxPrefixLabel.setText(syntaxPrefix == null ? "" : syntaxPrefix);
+            if (r.syntaxSuffixLabel != null) r.syntaxSuffixLabel.setText(syntaxSuffix == null ? "" : syntaxSuffix);
             if (r.syntaxAnswerField != null) {
                 r.syntaxAnswerField.setText("");
                 r.syntaxAnswerField.setEnabled(true);
@@ -82,7 +87,9 @@ public final class QuestionScreen {
     }
 
     public static String formatQuestionHtml(String questionText) {
-        return "<html><center>" + questionText + "</center></html>";
+        // Escape so code templates (e.g. "<a ______>Home</a>") display literally
+        // instead of being parsed as markup by the JLabel HTML renderer.
+        return "<html><center>" + escapeHtml(questionText) + "</center></html>";
     }
 
     private static String escapeHtml(String s) {
@@ -186,15 +193,34 @@ public final class QuestionScreen {
         r.syntaxPanel.setLayout(new BoxLayout(r.syntaxPanel, BoxLayout.Y_AXIS));
         JLabel sh = ui.label("Type the missing syntax below:", 14, ui.cyan());
         sh.setAlignmentX(Component.CENTER_ALIGNMENT);
+        // BorderLayout (not FlowLayout) so the prefix/field/suffix always stay on one
+        // line inside the narrow card: labels take their preferred width, the field
+        // shrinks to whatever space remains instead of wrapping to the next row.
+        r.syntaxInputRow = new JPanel(new BorderLayout(6, 0));
+        r.syntaxInputRow.setOpaque(true);
+        r.syntaxInputRow.setBackground(new Color(255, 255, 255, 18));
+        r.syntaxInputRow.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(new Color(111, 196, 255, 220), 1),
+                new EmptyBorder(4, 8, 4, 8)));
+        r.syntaxPrefixLabel = ui.label("", 14, ui.cyan());
         r.syntaxAnswerField = ui.textField("Complete the syntax here");
-        r.syntaxAnswerField.setMaximumSize(new Dimension(320, 48));
+        r.syntaxAnswerField.setMaximumSize(new Dimension(220, 48));
+        r.syntaxSuffixLabel = ui.label("", 14, ui.cyan());
+        r.syntaxInputRow.add(r.syntaxPrefixLabel, BorderLayout.WEST);
+        r.syntaxInputRow.add(r.syntaxAnswerField, BorderLayout.CENTER);
+        r.syntaxInputRow.add(r.syntaxSuffixLabel, BorderLayout.EAST);
+        // The card's BoxLayout stretches children with unlimited maximum size, which
+        // would balloon this row (and the field inside it) to fill leftover space.
+        // Cap the height at the preferred size so the extra space goes to the glue.
+        Dimension rowPref = r.syntaxInputRow.getPreferredSize();
+        r.syntaxInputRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, rowPref.height));
         r.syntaxSubmitButton = ui.gold("SUBMIT ANSWER");
         r.syntaxSubmitButton.setAlignmentX(Component.CENTER_ALIGNMENT);
         r.syntaxSubmitButton.addActionListener(e -> onSyntaxSubmit.run());
         r.syntaxAnswerField.addActionListener(e -> onSyntaxSubmit.run());
         r.syntaxPanel.add(sh);
         r.syntaxPanel.add(Box.createVerticalStrut(10));
-        r.syntaxPanel.add(r.syntaxAnswerField);
+        r.syntaxPanel.add(r.syntaxInputRow);
         r.syntaxPanel.add(Box.createVerticalStrut(12));
         r.syntaxPanel.add(r.syntaxSubmitButton);
 
